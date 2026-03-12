@@ -3,6 +3,9 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 import argparse
+from prompts import system_prompt
+from call_function import available_functions, call_function
+
 
 load_dotenv()
 api_key = os.environ.get("GEMINI_API_KEY")
@@ -20,19 +23,53 @@ args = parser.parse_args()
 messages = [types.Content(role="user", parts=[types.Part(text=args.user_prompt)])]
 
 def main():
-    # print("Hello from ai-agent!")
-    response = client.models.generate_content(
-        model='gemini-2.5-flash', contents=messages
-    )
-    
-    if response.usage_metadata == None:
-        raise RuntimeError("Failed to receive a response.")
+    for _ in range(20):
+        response = client.models.generate_content(
+            model='gemini-2.5-flash',
+            contents=messages,
+            config=types.GenerateContentConfig(tools=[available_functions], system_instruction=system_prompt),
+        )
+        
+        if response.usage_metadata == None:
+            raise RuntimeError("Failed to receive a response.")
+        
+        if response.candidates != None:
+            for candidate in response.candidates:
+                messages.append(candidate.content)
 
-    if args.verbose == True:
-        print(f"User prompt: {args.user_prompt}")
-        print(f"Prompt tokens: {response.usage_metadata.prompt_token_count}")
-        print(f"Response tokens: {response.usage_metadata.candidates_token_count}")
-    print(response.text)
+        if args.verbose == True:
+            print(f"User prompt: {args.user_prompt}")
+            print(f"Prompt tokens: {response.usage_metadata.prompt_token_count}")
+            print(f"Response tokens: {response.usage_metadata.candidates_token_count}")
+            
+        if response.function_calls != None:
+            function_results = []
+            
+            for function_call in response.function_calls:
+                # print(f"Calling function: {function_call.name}({function_call.args})")
+                function_call_result = call_function(function_call, True)
+                
+                if function_call_result.parts == None:
+                    raise Exception("Empty .parts list")
+
+                if function_call_result.parts[0].function_response == None:
+                    raise Exception("Empty .parts[0].function_response")
+                
+                if function_call_result.parts[0].function_response.response == None:
+                    raise Exception("Empty .parts[0].function_response.response")
+                
+                function_results.append(function_call_result.parts[0])
+                
+                if args.verbose == True:
+                    print(f"-> {function_call_result.parts[0].function_response.response}")
+            
+            messages.append(types.Content(role="user", parts=function_results))
+        else:
+            print(response.text)
+            return
+    
+    print("Reached iteration limit. Exiting program.")
+    exit(1)
 
 
 if __name__ == "__main__":
